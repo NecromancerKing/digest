@@ -28,6 +28,7 @@ REDACTED = "[redacted]"
 # never titles, summaries, article text or item URLs.
 SAFE_STRING_KEYS = frozenset(
     {
+        "cause",  # an exception class name, e.g. ReadTimeout
         "env",
         "error_type",
         "feed_kind",
@@ -39,6 +40,7 @@ SAFE_STRING_KEYS = frozenset(
         "limit",  # rate limit names: rpm, rpd, tpm, tpd
         "mode",
         "model",  # LLM model id, from config/llm_providers.yaml
+        "op",  # a state-store operation: upload, download, list, ...
         "policy",
         "provider",
         "reason",

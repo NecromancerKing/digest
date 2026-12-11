@@ -21,12 +21,16 @@ log = logging.getLogger(__name__)
 class StateStoreError(Exception):
     """The backend could not list, read, write or delete a file.
 
-    ``status`` is the HTTP status, if any: safe to log, unlike the message.
+    ``status`` is the HTTP status, if any, and ``cause`` the class name of the network
+    error, if any: both safe to log, unlike the message.
     """
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, *, cause: str | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.cause = cause
 
 
 class Blobs(Protocol):

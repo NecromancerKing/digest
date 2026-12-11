@@ -238,6 +238,7 @@ class Run:
                     "run_id": run_id,
                     "error_type": type(e).__name__,
                     "http_status": getattr(e, "status", None),
+                    "cause": getattr(e, "cause", None),
                 },
             )
             result = RunResult(ok=False, stats=self.stats, error_type=type(e).__name__)

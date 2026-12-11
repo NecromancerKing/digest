@@ -274,6 +274,11 @@ def test_filter_keeps_events_counts_and_safe_ids() -> None:
     )
 
 
+def test_filter_keeps_state_store_retry_fields() -> None:
+    out = _format("state_store_retry", op="upload", attempt=1, cause="ReadError")
+    assert (out["op"], out["attempt"], out["cause"]) == ("upload", 1, "ReadError")
+
+
 @pytest.mark.parametrize(
     ("msg", "args", "extra"),
     [

@@ -213,8 +213,13 @@ def fake() -> FakeGitHub:
     return FakeGitHub()
 
 
-def _gh_store(fake: FakeGitHub, tag: str = "pipeline-state") -> StateStore:
-    return StateStore(GitHubReleaseBlobs(fake.repo, "test-token", tag, client=fake.client()))
+def _gh_store(
+    fake: FakeGitHub, tag: str = "pipeline-state", sleeps: list[float] | None = None
+) -> StateStore:
+    pauses = sleeps if sleeps is not None else []
+    return StateStore(
+        GitHubReleaseBlobs(fake.repo, "test-token", tag, client=fake.client(), sleep=pauses.append)
+    )
 
 
 def test_github_release_round_trip(fake: FakeGitHub, tmp_path: Path) -> None:
@@ -251,9 +256,52 @@ def test_github_release_failed_upload_deletes_nothing(fake: FakeGitHub, tmp_path
         store.push(src, now=T0 + dt.timedelta(minutes=30 * i))
     before = fake.names()
     fake.fail_uploads = True
+    fake.upload_attempts = 0
     with pytest.raises(StateStoreError, match="HTTP 500"):
         store.push(src, now=T0 + dt.timedelta(hours=5))
     assert fake.names() == before
+    assert fake.upload_attempts == 3  # D41: a 5xx is retried, then given up
+
+
+def test_github_release_upload_retries_after_a_dropped_connection(
+    fake: FakeGitHub, tmp_path: Path
+) -> None:
+    """D41: a broken upload can leave a half-made asset; the retry clears it and succeeds."""
+    sleeps: list[float] = []
+    store = _gh_store(fake, sleeps=sleeps)
+    src = _state_with(tmp_path / "a.sqlite", "v1")
+    fake.drop_next_uploads = 1
+    name = store.push(src, now=T0)
+    assert fake.names() == [name] and not fake.starters
+    assert sleeps == [10.0]
+    dest = tmp_path / "out.sqlite"
+    assert _gh_store(fake).pull(dest).source == name
+    assert _marker(dest) == "v1"
+
+
+def test_github_release_gives_up_after_three_network_errors(
+    fake: FakeGitHub, tmp_path: Path
+) -> None:
+    sleeps: list[float] = []
+    store = _gh_store(fake, sleeps=sleeps)
+    src = _state_with(tmp_path / "a.sqlite", "v1")
+    store.push(src, now=T0)
+    before = fake.names()
+    fake.drop_next_uploads = 3
+    with pytest.raises(StateStoreError) as info:
+        store.push(src, now=T0 + dt.timedelta(hours=1))
+    assert info.value.cause == "ReadError" and info.value.status is None
+    assert sleeps == [10.0, 30.0]
+    assert fake.names() == before  # the older state was not pruned
+
+
+def test_github_release_download_retries_a_5xx(fake: FakeGitHub, tmp_path: Path) -> None:
+    store = _gh_store(fake)
+    name = store.push(_state_with(tmp_path / "a.sqlite", "v1"), now=T0)
+    fake.fail_next_downloads = 2
+    dest = tmp_path / "out.sqlite"
+    assert _gh_store(fake).pull(dest).source == name
+    assert _marker(dest) == "v1"
 
 
 def test_github_release_lists_beyond_one_page(fake: FakeGitHub, tmp_path: Path) -> None:

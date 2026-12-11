@@ -18,6 +18,12 @@ class FakeGitHub:
     )  # id -> (rel, name, data)
     created_payloads: list[dict[str, object]] = field(default_factory=list)
     fail_uploads: bool = False
+    # Uploads that break midway: each leaves a half-made "starter" asset, as GitHub can.
+    drop_next_uploads: int = 0
+    # Downloads that answer 502 before one works.
+    fail_next_downloads: int = 0
+    starters: set[int] = field(default_factory=set)
+    upload_attempts: int = 0
     _next_id: int = 100
 
     def _id(self) -> int:
@@ -44,18 +50,25 @@ class FakeGitHub:
             rel = int(m.group(1))
             if method == "POST":
                 assert request.url.host == "uploads.github.com"
+                self.upload_attempts += 1
                 if self.fail_uploads:
                     return httpx.Response(500)
                 name = request.url.params["name"]
                 if any(r == rel and n == name for r, n, _ in self.assets.values()):
                     return httpx.Response(422)
+                if self.drop_next_uploads:
+                    self.drop_next_uploads -= 1
+                    aid = self._id()
+                    self.assets[aid] = (rel, name, b"")
+                    self.starters.add(aid)
+                    raise httpx.ReadError("connection reset", request=request)
                 aid = self._id()
                 self.assets[aid] = (rel, name, request.content)
                 return httpx.Response(201, json={"id": aid, "name": name})
             page = int(request.url.params.get("page", "1"))
             per_page = int(request.url.params.get("per_page", "30"))
             listing = [
-                {"id": aid, "name": n, "state": "uploaded"}
+                {"id": aid, "name": n, "state": "starter" if aid in self.starters else "uploaded"}
                 for aid, (r, n, _) in sorted(self.assets.items())
                 if r == rel
             ]
@@ -67,7 +80,11 @@ class FakeGitHub:
                 return httpx.Response(404)
             if method == "DELETE":
                 del self.assets[aid]
+                self.starters.discard(aid)
                 return httpx.Response(204)
+            if self.fail_next_downloads:
+                self.fail_next_downloads -= 1
+                return httpx.Response(502)
             assert request.headers["Accept"] == "application/octet-stream"
             return httpx.Response(200, content=self.assets[aid][2])
 
@@ -77,4 +94,4 @@ class FakeGitHub:
         return httpx.Client(transport=httpx.MockTransport(self.handler))
 
     def names(self) -> list[str]:
-        return sorted(n for _, n, _ in self.assets.values())
+        return sorted(n for aid, (_, n, _) in self.assets.items() if aid not in self.starters)
